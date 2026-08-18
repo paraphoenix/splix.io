@@ -1,0 +1,152 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #111;
+  overflow: hidden;
+  font-family: Arial, sans-serif;
+}
+
+#root {
+  width: 100vw;
+  height: 100vh;
+}
+
+
+.game-container {
+  width: 100vw;
+  height: 100vh;
+
+  display: flex;
+  justify-content: center;
+  align-items: center;
+
+  background:
+    radial-gradient(circle at center, #222, #080808);
+}
+
+
+canvas {
+  border: 3px solid #333;
+
+  background:
+    linear-gradient(
+      45deg,
+      #171717 25%,
+      transparent 25%
+    ),
+    linear-gradient(
+      -45deg,
+      #171717 25%,
+      transparent 25%
+    ),
+    linear-gradient(
+      45deg,
+      transparent 75%,
+      #171717 75%
+    ),
+    linear-gradient(
+      -45deg,
+      transparent 75%,
+      #171717 75%
+    );
+
+  background-size: 40px 40px;
+  background-position:
+    0 0,
+    0 20px,
+    20px -20px,
+    -20px 0px;
+
+  image-rendering: pixelated;
+}
+
+
+.hud {
+
+  position: absolute;
+
+  top: 20px;
+  left: 20px;
+
+  color:white;
+
+  background:rgba(0,0,0,0.5);
+
+  padding:12px 18px;
+
+  border-radius:10px;
+
+  font-size:16px;
+
+  user-select:none;
+
+}
+
+
+.hud span {
+
+  color:#00ff88;
+
+  font-weight:bold;
+
+}
+
+
+.game-over {
+
+  position:absolute;
+
+  inset:0;
+
+  display:flex;
+
+  justify-content:center;
+
+  align-items:center;
+
+  flex-direction:column;
+
+  background:rgba(0,0,0,0.8);
+
+  color:white;
+
+}
+
+
+.game-over h1 {
+
+  font-size:48px;
+
+  color:#ff4466;
+
+}
+
+
+button {
+
+  margin-top:20px;
+
+  padding:12px 25px;
+
+  border:none;
+
+  border-radius:8px;
+
+  cursor:pointer;
+
+  background:#00ff88;
+
+  font-weight:bold;
+
+}
+
+
+button:hover {
+
+  transform:scale(1.05);
+
+}

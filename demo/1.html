@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Splix.io Demo</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background-color: #1a1a1a;
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        #game-container {
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background-color: #0f111a;
+        }
+        #ui {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            pointer-events: none;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 10px 15px;
+            border-radius: 6px;
+        }
+        #game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.85);
+            padding: 30px 50px;
+            border-radius: 12px;
+            text-align: center;
+            display: none;
+        }
+        #game-over h1 {
+            font-size: 36px;
+            color: #ff4757;
+            margin-bottom: 10px;
+        }
+        #game-over button {
+            margin-top: 20px;
+            padding: 10px 25px;
+            font-size: 16px;
+            font-weight: bold;
+            background-color: #2ed573;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        #game-over button:hover {
+            background-color: #26af5f;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div id="ui">
+            Score: <span id="score">0</span>
+        </div>
+        <div id="game-over">
+            <h1>Game Over</h1>
+            <p>Final Score: <span id="final-score">0</span></p>
+            <button onclick="restartGame()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const finalScoreEl = document.getElementById('final-score');
+        const gameOverEl = document.getElementById('game-over');
+
+        const GRID_SIZE = 40; // 40x40 grid
+        const CELL_SIZE = canvas.width / GRID_SIZE; // 20px per cell
+
+        // ID constants
+        const EMPTY = 0;
+        const PLAYER_ID = 1;
+        const BOT_ID = 2;
+
+        let grid = [];
+        let player;
+        let bots = [];
+        let gameLoopId;
+        let isGameOver = false;
+
+        class Entity {
+            constructor(id, color, trailColor, startX, startY) {
+                this.id = id;
+                this.color = color;
+                this.trailColor = trailColor;
+                this.x = startX;
+                this.y = startY;
+                this.dx = 0;
+                this.dy = 0;
+                this.nextDx = 0;
+                this.nextDy = 0;
+                this.trail = [];
+                this.isAlive = true;
+
+                // Create initial 3x3 base
+                for (let r = -1; r <= 1; r++) {
+                    for (let c = -1; c <= 1; c++) {
+                        let gx = startX + c;
+                        let gy = startY + r;
+                        if (gx >= 0 && gx < GRID_SIZE && gy >= 0 && gy < GRID_SIZE) {
+                            grid[gy][gx] = this.id;
+                        }
+                    }
+                }
+            }
+
+            setDirection(dx, dy) {
+                // Prevent reversing direction directly
+                if (this.dx !== 0 && dx === -this.dx) return;
+                if (this.dy !== 0 && dy === -this.dy) return;
+                this.nextDx = dx;
+                this.nextDy = dy;
+            }
+
+            update() {
+                if (!this.isAlive) return;
+
+                this.dx = this.nextDx;
+                this.dy = this.nextDy;
+
+                if (this.dx === 0 && this.dy === 0) return;
+
+                let nextX = this.x + this.dx;
+                let nextY = this.y + this.dy;
+
+                // Boundary collision check
+                if (nextX < 0 || nextX >= GRID_SIZE || nextY < 0 || nextY >= GRID_SIZE) {
+                    this.die();
+                    return;
+                }
+
+                this.x = nextX;
+                this.y = nextY;
+
+                // Check self-trail collision
+                if (this.trail.some(p => p.x === this.x && p.y === this.y)) {
+                    this.die();
+                    return;
+                }
+
+                // Check trail collision with opponent trails
+                let opponents = [player, ...bots].filter(e => e !== this && e && e.isAlive);
+                for (let opp of opponents) {
+                    if (opp.trail.some(p => p.x === this.x && p.y === this.y)) {
+                        opp.die();
+                    }
+                }
+
+                // Moving outside own territory
+                if (grid[this.y][this.x] !== this.id) {
+                    this.trail.push({ x: this.x, y: this.y });
+                } else {
+                    // Returning to own territory with a trail
+                    if (this.trail.length > 0) {
+                        this.trail.push({ x: this.x, y: this.y });
+                        this.fillTerritory();
+                        this.trail = [];
+                    }
+                }
+            }
+
+            fillTerritory() {
+                // Mark current trail as claimed land
+                for (let p of this.trail) {
+                    grid[p.y][p.x] = this.id;
+                }
+
+                // Simple Flood-fill algorithm to capture enclosed areas
+                let visited = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(false));
+                let queue = [];
+
+                // Push all grid edge tiles into queue
+                for (let i = 0; i < GRID_SIZE; i++) {
+                    queue.push({ x: i, y: 0 });
+                    queue.push({ x: i, y: GRID_SIZE - 1 });
+                    queue.push({ x: 0, y: i });
+                    queue.push({ x: GRID_SIZE - 1, y: i });
+                }
+
+                while (queue.length > 0) {
+                    let { x, y } = queue.pop();
+
+                    if (x < 0 || x >= GRID_SIZE || y < 0 || y >= GRID_SIZE) continue;
+                    if (visited[y][x]) continue;
+                    if (grid[y][x] === this.id) continue;
+
+                    visited[y][x] = true;
+
+                    queue.push({ x: x + 1, y: y });
+                    queue.push({ x: x - 1, y: y });
+                    queue.push({ x: x, y: y + 1 });
+                    queue.push({ x: x, y: y - 1 });
+                }
+
+                // Any tile NOT visited by flood fill is enclosed -> claim it
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        if (!visited[r][c]) {
+                            grid[r][c] = this.id;
+                        }
+                    }
+                }
+            }
+
+            die() {
+                this.isAlive = false;
+                // Clear territory
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        if (grid[r][c] === this.id) {
+                            grid[r][c] = EMPTY;
+                        }
+                    }
+                }
+                if (this === player) {
+                    endGame();
+                }
+            }
+        }
+
+        class Bot extends Entity {
+            constructor(id, color, trailColor, startX, startY) {
+                super(id, color, trailColor, startX, startY);
+                this.changeDirTimer = 0;
+            }
+
+            updateAI() {
+                if (!this.isAlive) return;
+
+                this.changeDirTimer--;
+                if (this.changeDirTimer <= 0 || this.isNearBoundary()) {
+                    this.changeDirTimer = Math.floor(Math.random() * 8) + 4;
+                    const dirs = [
+                        { dx: 1, dy: 0 },
+                        { dx: -1, dy: 0 },
+                        { dx: 0, dy: 1 },
+                        { dx: 0, dy: -1 }
+                    ];
+
+                    // Filter valid moves
+                    let validDirs = dirs.filter(d => {
+                        let nx = this.x + d.dx;
+                        let ny = this.y + d.dy;
+                        return nx >= 1 && nx < GRID_SIZE - 1 && ny >= 1 && ny < GRID_SIZE - 1;
+                    });
+
+                    if (validDirs.length > 0) {
+                        let choice = validDirs[Math.floor(Math.random() * validDirs.length)];
+                        this.setDirection(choice.dx, choice.dy);
+                    }
+                }
+                this.update();
+            }
+
+            isNearBoundary() {
+                let nextX = this.x + this.dx;
+                let nextY = this.y + this.dy;
+                return nextX <= 1 || nextX >= GRID_SIZE - 2 || nextY <= 1 || nextY >= GRID_SIZE - 2;
+            }
+        }
+
+        function initGrid() {
+            grid = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(EMPTY));
+        }
+
+        function initGame() {
+            initGrid();
+            isGameOver = false;
+            gameOverEl.style.display = 'none';
+
+            player = new Entity(PLAYER_ID, '#2ed573', '#7bed9f', 5, 5);
+            bots = [
+                new Bot(BOT_ID, '#ff4757', '#ff6b81', 32, 32)
+            ];
+
+            if (gameLoopId) clearInterval(gameLoopId);
+            gameLoopId = setInterval(gameLoop, 120); // Controls game speed
+        }
+
+        function handleInput(e) {
+            if (!player || !player.isAlive) return;
+
+            switch (e.key) {
+                case 'ArrowUp':
+                case 'w':
+                case 'W':
+                    player.setDirection(0, -1);
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    player.setDirection(0, 1);
+                    break;
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    player.setDirection(-1, 0);
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    player.setDirection(1, 0);
+                    break;
+            }
+        }
+
+        function calculateScore() {
+            let score = 0;
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (grid[r][c] === PLAYER_ID) score++;
+                }
+            }
+            return score;
+        }
+
+        function gameLoop() {
+            // Update entities
+            player.update();
+            bots.forEach(bot => bot.updateAI());
+
+            // Respawn bots if dead
+            bots.forEach((bot, index) => {
+                if (!bot.isAlive) {
+                    bots[index] = new Bot(BOT_ID + index, '#ff4757', '#ff6b81', 30, 30);
+                }
+            });
+
+            // Render
+            draw();
+
+            // Score update
+            if (player.isAlive) {
+                scoreEl.textContent = calculateScore();
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Grid Lines
+            ctx.strokeStyle = '#1e2230';
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= GRID_SIZE; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * CELL_SIZE, 0);
+                ctx.lineTo(i * CELL_SIZE, canvas.height);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(0, i * CELL_SIZE);
+                ctx.lineTo(canvas.width, i * CELL_SIZE);
+                ctx.stroke();
+            }
+
+            // Draw Captured Territory
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (grid[r][c] === PLAYER_ID) {
+                        ctx.fillStyle = player.color;
+                        ctx.fillRect(c * CELL_SIZE, r * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    } else if (grid[r][c] >= BOT_ID) {
+                        ctx.fillStyle = '#ff4757';
+                        ctx.fillRect(c * CELL_SIZE, r * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    }
+                }
+            }
+
+            // Draw Trails & Heads
+            let entities = [player, ...bots];
+            entities.forEach(e => {
+                if (!e || !e.isAlive) return;
+
+                // Trail
+                ctx.fillStyle = e.trailColor;
+                e.trail.forEach(p => {
+                    ctx.fillRect(p.x * CELL_SIZE, p.y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                });
+
+                // Head
+                ctx.fillStyle = e.color;
+                ctx.fillRect(e.x * CELL_SIZE, e.y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(e.x * CELL_SIZE, e.y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+            });
+        }
+
+        function endGame() {
+            clearInterval(gameLoopId);
+            isGameOver = true;
+            finalScoreEl.textContent = calculateScore();
+            gameOverEl.style.display = 'block';
+        }
+
+        function restartGame() {
+            initGame();
+        }
+
+        window.addEventListener('keydown', handleInput);
+        initGame();
+    </script>
+</body>
+</html>
